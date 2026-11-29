@@ -10,7 +10,7 @@ from datetime import datetime
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .const import DOMAIN
 from .zeekr_api import ZeekrAPI
@@ -76,7 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
         # Создаем coordinator
-        coordinator = ZeekrDataCoordinator(hass, api_client, responses_dir)
+        coordinator = ZeekrDataCoordinator(hass, api_client, responses_dir, config_entry=entry)
 
         # К6: при недоступном API ConfigEntryNotReady уходит наверх —
         # HA сам повторит setup позже, вместо мёртвых платформ на coordinator.data=None
@@ -96,7 +96,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.info("🎉 Zeekr integration setup COMPLETE!")
         return True
 
-    except ConfigEntryNotReady:
+    except (ConfigEntryNotReady, ConfigEntryAuthFailed):
+        # ConfigEntryAuthFailed из первого refresh: HA сам покажет reauth в UI
         raise
     except Exception as err:
         _LOGGER.error(f"❌ Error setting up Zeekr: {err}", exc_info=True)

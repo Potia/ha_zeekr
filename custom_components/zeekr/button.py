@@ -34,13 +34,31 @@ async def async_setup_entry(
     entities.append(ZeekrRefreshButton(coordinator))
 
     # 🎯 Добавляем кнопку для каждой машины
-    for vin in coordinator.data.keys():
-        if vin:  # Проверяем что VIN не пустой
-            entities.append(ZeekrRefreshVehicleButton(coordinator, vin))
+    def entities_for_vin(vin):
+        return [ZeekrRefreshVehicleButton(coordinator, vin)] if vin else []
+
+    known_vins = {vin for vin in coordinator.data if vin}
+    for vin in known_vins:
+        entities.extend(entities_for_vin(vin))
 
     # 🎯 ОДНОРАЗОВО добавляем все сущности
     async_add_entities(entities)
-    _LOGGER.info(f"Added %s buttons", len(entities))
+    _LOGGER.info("Added %s buttons", len(entities))
+
+    @callback
+    def _async_add_new_vins() -> None:
+        """Батч «В»: VIN, появившийся после старта (расшарили машину),
+        получает сущности без перезагрузки HA."""
+        if not coordinator.data:
+            return
+        new_vins = [v for v in coordinator.data if v not in known_vins]
+        if not new_vins:
+            return
+        known_vins.update(new_vins)
+        async_add_entities(e for v in new_vins for e in entities_for_vin(v))
+
+    config_entry.async_on_unload(coordinator.async_add_listener(_async_add_new_vins))
+
 
 
 class ZeekrRefreshButton(CoordinatorEntity, ButtonEntity):

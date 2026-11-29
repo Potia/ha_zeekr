@@ -29,13 +29,31 @@ async def async_setup_entry(
 
     coordinator: ZeekrDataCoordinator = hass.data[DOMAIN][config_entry.entry_id]
 
-    entities = []
+    def entities_for_vin(vin):
+        return [ZeekrDeviceTracker(coordinator, vin)]
 
-    # Для каждого автомобиля создаем device tracker
-    for vin in coordinator.data.keys():  # ← ИЗМЕНЕНО
-        entities.append(ZeekrDeviceTracker(coordinator, vin))
+    known_vins = set()
+    entities = []
+    for vin in coordinator.data.keys():
+        known_vins.add(vin)
+        entities.extend(entities_for_vin(vin))
 
     async_add_entities(entities)
+
+    @callback
+    def _async_add_new_vins() -> None:
+        """Батч «В»: VIN, появившийся после старта (расшарили машину),
+        получает сущности без перезагрузки HA."""
+        if not coordinator.data:
+            return
+        new_vins = [v for v in coordinator.data if v not in known_vins]
+        if not new_vins:
+            return
+        known_vins.update(new_vins)
+        async_add_entities(e for v in new_vins for e in entities_for_vin(v))
+
+    config_entry.async_on_unload(coordinator.async_add_listener(_async_add_new_vins))
+
 
 
 class ZeekrDeviceTracker(CoordinatorEntity, TrackerEntity):
