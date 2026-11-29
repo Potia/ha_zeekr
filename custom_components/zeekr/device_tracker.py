@@ -101,6 +101,8 @@ class ZeekrDeviceTracker(CoordinatorEntity, TrackerEntity):
         """Return longitude"""
         parser = self._get_parser()
         if parser:
+            position = parser.get_position_info()
+            # К5: масштаб ÷0.36 применён в парсере; None -> unknown
             return position['longitude']
         return None
 
