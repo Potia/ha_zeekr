@@ -121,7 +121,7 @@ class ZeekrBaseBinarySensor(CoordinatorEntity, BinarySensorEntity):
 class ZeekrEngineStatusSensor(ZeekrBaseBinarySensor):
     """Engine status binary sensor"""
 
-    _attr_name = "Двигатель"
+    _attr_translation_key = "engine"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
     _attr_icon = "mdi:engine"
 
@@ -141,7 +141,7 @@ class ZeekrEngineStatusSensor(ZeekrBaseBinarySensor):
 class ZeekrDriverDoorSensor(ZeekrBaseBinarySensor):
     """Driver door binary sensor"""
 
-    _attr_name = "Дверь: водительская передняя"
+    _attr_translation_key = "driver_door"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:door"
 
@@ -161,7 +161,7 @@ class ZeekrDriverDoorSensor(ZeekrBaseBinarySensor):
 class ZeekrPassengerDoorSensor(ZeekrBaseBinarySensor):
     """Passenger door binary sensor"""
 
-    _attr_name = "Дверь: пассажирская передняя"
+    _attr_translation_key = "passenger_door"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:door"
 
@@ -181,7 +181,7 @@ class ZeekrPassengerDoorSensor(ZeekrBaseBinarySensor):
 class ZeekrDriverRearDoorSensor(ZeekrBaseBinarySensor):
     """Driver rear door binary sensor"""
 
-    _attr_name = "Дверь: водительская задняя"
+    _attr_translation_key = "driver_rear_door"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:door"
 
@@ -201,7 +201,7 @@ class ZeekrDriverRearDoorSensor(ZeekrBaseBinarySensor):
 class ZeekrPassengerRearDoorSensor(ZeekrBaseBinarySensor):
     """Passenger rear door binary sensor"""
 
-    _attr_name = "Дверь: пассажирская задняя"
+    _attr_translation_key = "passenger_rear_door"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:door"
 
@@ -221,7 +221,7 @@ class ZeekrPassengerRearDoorSensor(ZeekrBaseBinarySensor):
 class ZeekrTrunkSensor(ZeekrBaseBinarySensor):
     """Trunk binary sensor"""
 
-    _attr_name = "Багажник"
+    _attr_translation_key = "trunk"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:car-door"
 
@@ -241,7 +241,7 @@ class ZeekrTrunkSensor(ZeekrBaseBinarySensor):
 class ZeekrEngineHoodSensor(ZeekrBaseBinarySensor):
     """Engine hood binary sensor"""
 
-    _attr_name = "Капот"
+    _attr_translation_key = "engine_hood"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:car-door"
 
@@ -261,7 +261,7 @@ class ZeekrEngineHoodSensor(ZeekrBaseBinarySensor):
 class ZeekrDriverWindowSensor(ZeekrBaseBinarySensor):
     """Driver window binary sensor"""
 
-    _attr_name = "Окно ПЛ"
+    _attr_translation_key = "driver_window"
     _attr_device_class = BinarySensorDeviceClass.WINDOW
     _attr_icon = "mdi:window-closed"
 
@@ -281,7 +281,7 @@ class ZeekrDriverWindowSensor(ZeekrBaseBinarySensor):
 class ZeekrPassengerWindowSensor(ZeekrBaseBinarySensor):
     """Passenger window binary sensor"""
 
-    _attr_name = "Окно ПП"
+    _attr_translation_key = "passenger_window"
     _attr_device_class = BinarySensorDeviceClass.WINDOW
     _attr_icon = "mdi:window-closed"
 
@@ -301,7 +301,7 @@ class ZeekrPassengerWindowSensor(ZeekrBaseBinarySensor):
 class ZeekrDriverRearWindowSensor(ZeekrBaseBinarySensor):
     """Driver rear window binary sensor"""
 
-    _attr_name = "Окно ЗЛ"
+    _attr_translation_key = "driver_rear_window"
     _attr_device_class = BinarySensorDeviceClass.WINDOW
     _attr_icon = "mdi:window-closed"
 
@@ -321,7 +321,7 @@ class ZeekrDriverRearWindowSensor(ZeekrBaseBinarySensor):
 class ZeekrPassengerRearWindowSensor(ZeekrBaseBinarySensor):
     """Passenger rear window binary sensor"""
 
-    _attr_name = "Окно ЗП"
+    _attr_translation_key = "passenger_rear_window"
     _attr_device_class = BinarySensorDeviceClass.WINDOW
     _attr_icon = "mdi:window-closed"
 
@@ -345,7 +345,7 @@ class ZeekrPassengerRearWindowSensor(ZeekrBaseBinarySensor):
 class ZeekrGpsActiveSensor(ZeekrBaseBinarySensor):
     """GPS активен?"""
 
-    _attr_name = "GPS активен"
+    _attr_translation_key = "gps_active"
     _attr_icon = "mdi:satellite-variant"
 
     def _get_sensor_type(self) -> str:
@@ -366,7 +366,7 @@ class ZeekrGpsActiveSensor(ZeekrBaseBinarySensor):
 class ZeekrBrakingSensor(ZeekrBaseBinarySensor):
     """Машина тормозит? (восстановление энергии)"""
 
-    _attr_name = "Тормозные огни"
+    _attr_translation_key = "braking"
     _attr_icon = "mdi:car-brake-high"
 
     def _get_sensor_type(self) -> str:
@@ -385,7 +385,7 @@ class ZeekrBrakingSensor(ZeekrBaseBinarySensor):
 class ZeekrEnergyRecoveryActiveSensor(ZeekrBaseBinarySensor):
     """Рекуперативное торможение активно?"""
 
-    _attr_name = "Рекуперация"
+    _attr_translation_key = "energy_recovery_active"
     _attr_icon = "mdi:lightning-bolt"
 
     def _get_sensor_type(self) -> str:

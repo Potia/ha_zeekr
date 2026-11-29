@@ -60,7 +60,7 @@ class ZeekrDeviceTracker(CoordinatorEntity, TrackerEntity):
     """Zeekr device tracker for vehicle location"""
 
     _attr_has_entity_name = True
-    _attr_name = "Location"
+    _attr_translation_key = "location"
     _attr_icon = "mdi:car-side"
     _attr_source_type = SourceType.GPS
 
