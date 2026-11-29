@@ -35,20 +35,6 @@ class ZeekrConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.auth = None
         self._reauth_entry: Optional[config_entries.ConfigEntry] = None
 
-    async def async_migrate_entry(self, hass, entry) -> bool:
-        """Миграция v1 -> v2: unique_id с константы «zeekr_main» на zeekr_<номер>."""
-        if entry.version != 1:
-            return True
-        mobile = entry.data.get("mobile")
-        if not mobile:
-            _LOGGER.error("Миграция Zeekr невозможна: в entry нет mobile")
-            return False
-        hass.config_entries.async_update_entry(
-            entry, unique_id=f"zeekr_{mobile}", version=2
-        )
-        _LOGGER.info("Конфигурация Zeekr мигрирована: unique_id=zeekr_%s", mobile)
-        return True
-
     async def async_step_user(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:

@@ -27,6 +27,27 @@ PLATFORMS: Final = [
 ]
 
 
+async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:
+    """Миграция config entry v1 -> v2 (батч «С», VERSION 2).
+
+    HA вызывает ЭТУ функцию из компонента (__init__.py): component.async_migrate_entry(hass, entry).
+    v1: unique_id = константа «zeekr_main»; v2: unique_id = zeekr_<номер телефона>.
+    """
+    _LOGGER.info("Миграция Zeekr: версия %s", config_entry.version)
+
+    if config_entry.version == 1:
+        mobile = config_entry.data.get("mobile")
+        if not mobile:
+            _LOGGER.error("Миграция Zeekr невозможна: в entry нет mobile")
+            return False
+        hass.config_entries.async_update_entry(
+            config_entry, unique_id=f"zeekr_{mobile}", version=2
+        )
+        _LOGGER.info("Конфигурация Zeekr мигрирована: unique_id=zeekr_%s", mobile)
+
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Zeekr integration"""
 
