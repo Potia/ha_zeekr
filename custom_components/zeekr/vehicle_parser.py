@@ -527,32 +527,39 @@ class VehicleDataParser:
             'days_to_service': int(safe_num(maintenance.get('daysToService'), 0)),
             'distance_to_service': int(safe_num(maintenance.get('distanceToService'), 0)),
             'service_warning_status': bool(int(maintenance.get('serviceWarningStatus', 0))),
-            'brake_fluid_level': self._parse_fluid_level(maintenance.get('brakeFluidLevelStatus', '0')),
-            'washer_fluid_level': self._parse_washer_fluid_level(maintenance.get('washerFluidLevelStatus', '0')),
-            'engine_coolant_level': self._parse_fluid_level(maintenance.get('engineCoolantLevelStatus', '0')),
+            'brake_fluid_level': self._parse_fluid_level(maintenance.get('brakeFluidLevelStatus')),
+            'washer_fluid_level': self._parse_washer_fluid_level(maintenance.get('washerFluidLevelStatus')),
+            'engine_coolant_level': self._parse_fluid_level(maintenance.get('engineCoolantLevelStatus')),
         }
 
-    def _parse_fluid_level(self, level_code: str) -> str:
-        """Уровень жидкости.
+    def _parse_fluid_level(self, level_code) -> Optional[str]:
+        """Уровень жидкости (тормозной/охлаждающей).
 
-        Ross98 (老款 001, дамп): brakeFluidLevelStatus и engineCoolantLevelStatus
-        = константа 3, датчик не откалиброван — уровень не выдаём («Нет данных»).
+        Конвенция Geely (проверено живыми данными и соседним полем washerFluid):
+        0 = норма (Lynk&Co runningStatus-дамп, наш кулент 29.11 при отсутствии
+        предупреждений на приборке); 3 = не мониторится / нет данных (Smart #1 EV
+        отдаёт 3 всегда; у Ross98 на 老款 001 оба поля = константа 3).
+        1/2 ни одним источником не декодированы — отдаём код как есть.
         """
         if level_code is None or level_code == '':
             return None
-        if str(level_code) == '3':
-            return 'Нет данных'
-        return f'Неизвестно ({level_code})'
-    def _parse_washer_fluid_level(self, level_code: str) -> str:
+        level_map = {
+            '0': 'Норма',
+            '3': 'Нет данных',
+        }
+        return level_map.get(str(level_code), f'Неизвестно ({level_code})')
+    def _parse_washer_fluid_level(self, level_code) -> Optional[str]:
         """
         Парсит уровень жидкости омывателя
         (может быть инверсная логика у Zeekr)
         """
+        if level_code is None or level_code == '':
+            return None
         level_map = {
             '0': 'Полный',
             '1': 'Низкий',
         }
-        return level_map.get(str(level_code), f'Уровень {level_code}')
+        return level_map.get(str(level_code), f'Неизвестно ({level_code})')
 
     # ==================== СКОРОСТЬ И ДВИЖЕНИЕ ====================
 
