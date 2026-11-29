@@ -213,7 +213,7 @@ class ZeekrElectricParkBrakeStatusSensor(ZeekrBaseSensor):
 
             status_map = {
                 0: 'Выключен',
-                1: 'Включён (стояночный)',
+                1: 'Включён',
                 2: 'Ошибка',
             }
             return status_map.get(status, 'Неизвестно')
@@ -591,8 +591,7 @@ class ZeekrTimeToFullChargeSensor(ZeekrBaseSensor):
         parser = self._get_parser()
         if parser:
             battery = parser.get_battery_info()
-            value = battery['time_to_fully_charged']
-            return None if value >= 2047 else value
+            return battery['time_to_fully_charged']
         return None
 
 
@@ -728,27 +727,6 @@ class ZeekrTripMeter2Sensor(ZeekrBaseSensor):
 
 # ==================== 🔧 ОБСЛУЖИВАНИЕ (РАСШИРЕНО) ====================
 
-class ZeekrEngineHoursToServiceSensor(ZeekrBaseSensor):
-    """Часов работы до ТО"""
-
-    _attr_name = "Часов до ТО"
-    _attr_native_unit_of_measurement = "h"
-    _attr_icon = "mdi:wrench-clock"
-    _attr_state_class = SensorStateClass.MEASUREMENT
-
-    def _get_sensor_type(self) -> str:
-        return "engine_hours_to_service"
-
-    @property
-    def native_value(self) -> int:
-        """Вернуть часы"""
-        parser = self._get_parser()
-        if parser:
-            maintenance = parser.get_maintenance_info()
-            return maintenance['engine_hours_to_service']
-        return None
-
-
 class ZeekrBrakeFluidLevelSensor(ZeekrBaseSensor):
     """Уровень тормозной жидкости"""
 
@@ -808,25 +786,6 @@ class ZeekrEngineCoolantLevelSensor(ZeekrBaseSensor):
 
 # ==================== 💨 ВОЗДУХ (РАСШИРЕНО) ====================
 
-class ZeekrExteriorPM25LevelSensor(ZeekrBaseSensor):
-    """Уровень PM2.5 снаружи"""
-
-    _attr_name = "PM2.5 снаружи"
-    _attr_icon = "mdi:air-filter"
-
-    def _get_sensor_type(self) -> str:
-        return "exterior_pm25_level"
-
-    @property
-    def native_value(self) -> str:
-        """Вернуть уровень"""
-        parser = self._get_parser()
-        if parser:
-            pollution = parser.get_pollution_info()
-            # К2: был copy-paste — сенсор "снаружи" возвращал салонный уровень
-            return pollution['exterior_pm25_level']
-        return None
-
 # ==================== 🅿️ ПАРКОВКА ====================
 
 class ZeekrParkDurationSensor(ZeekrBaseSensor):
@@ -867,7 +826,7 @@ class ZeekrSteeringWheelHeatingStatusSensor(ZeekrBaseSensor):
     """Статус обогрева руля"""
 
     _attr_name = "Обогрев руля"
-    _attr_icon = "mdi:heating"
+    _attr_icon = "mdi:steering"
 
     def _get_sensor_type(self) -> str:
         return "steering_wheel_heating"
@@ -886,7 +845,7 @@ class ZeekrDriverHeatingStatusSensor(ZeekrBaseSensor):
     """Статус обогрева водителя"""
 
     _attr_name = "Обогрев водителя"
-    _attr_icon = "mdi:heating"
+    _attr_icon = "mdi:seat-heater"
 
     def _get_sensor_type(self) -> str:
         return "driver_heating"
@@ -905,7 +864,7 @@ class ZeekrPassengerHeatingStatusSensor(ZeekrBaseSensor):
     """Статус обогрева пассажира"""
 
     _attr_name = "Обогрев пассажира"
-    _attr_icon = "mdi:heating"
+    _attr_icon = "mdi:seat-heater"
 
     def _get_sensor_type(self) -> str:
         return "passenger_heating"
@@ -989,24 +948,6 @@ class ZeekrAltitudeSensor(ZeekrBaseSensor):
 
 
 # ==================== 🔐 ИНФОРМАЦИЯ ====================
-
-class ZeekrPropulsionTypeSensor(ZeekrBaseSensor):
-    """Тип пропульсии (тип двигателя)"""
-
-    _attr_name = "Тип пропульсии"
-    _attr_icon = "mdi:fuel-cell"
-
-    def _get_sensor_type(self) -> str:
-        return "propulsion_type"
-
-    @property
-    def native_value(self) -> str:
-        """Вернуть тип"""
-        parser = self._get_parser()
-        if parser:
-            return parser.get_propulsion_type()
-        return None
-
 
 # ==================== ⚡ ЗАРЯДКА ====================
 
@@ -1278,76 +1219,11 @@ class ZeekrChargerStateSensor(ZeekrBaseSensor):
 
 # ==================== ДВИЖЕНИЕ И СКОРОСТЬ ====================
 
-
-class ZeekrBrakeStatusSensor(ZeekrBaseSensor):
-    """Статус тормозов / стоп-сигналы"""
-
-    _attr_name = "Статус тормозов"
-    _attr_icon = "mdi:brake-fluid"
-
-    def _get_sensor_type(self) -> str:
-        return "brake_status"
-
-    @property
-    def native_value(self) -> str:
-        """Вернуть статус тормозов"""
-        parser = self._get_parser()
-        if parser:
-            brake = parser.get_brake_status()
-            return brake['brake_status']
-        return None
-
-    @property
-    def extra_state_attributes(self) -> Dict[str, Any]:
-        """Дополнительная информация"""
-        parser = self._get_parser()
-        if parser:
-            brake = parser.get_brake_status()
-            return {
-                'Тормозит': brake['is_braking'],
-                'Стоп_сигналы': brake['stop_lights_on'],
-            }
-        return {}
-
-
-class ZeekrEnergyRecoverySensor(ZeekrBaseSensor):
-    """Статус рекуперативного торможения (восстановление энергии)"""
-
-    _attr_name = "Рекуперация энергии"
-    _attr_icon = "mdi:lightning-bolt"
-
-    def _get_sensor_type(self) -> str:
-        return "energy_recovery"
-
-    @property
-    def native_value(self) -> str:
-        """Вернуть статус восстановления энергии"""
-        parser = self._get_parser()
-        if parser:
-            recovery = parser.estimate_battery_recovery()
-            return recovery['recovery_status']
-        return None
-
-    @property
-    def extra_state_attributes(self) -> Dict[str, Any]:
-        """Дополнительная информация"""
-        parser = self._get_parser()
-        if parser:
-            recovery = parser.estimate_battery_recovery()
-            return {
-                'Восстанавливается': recovery['is_recovering'],
-                'Тормозит': recovery['is_braking'],
-                'Скорость': recovery['speed'],
-                'Текущий_заряд': recovery['current_charge'],
-            }
-        return {}
-
-
 class ZeekrGearStatusSensor(ZeekrBaseSensor):
     """Статус коробки передач"""
 
     _attr_name = "Коробка передач"
-    _attr_icon = "mdi:transmission-tower"
+    _attr_icon = "mdi:car-shift-pattern"
 
     def _get_sensor_type(self) -> str:
         return "gear_status"
@@ -1362,44 +1238,6 @@ class ZeekrGearStatusSensor(ZeekrBaseSensor):
         return None
 
 # ==================== GPS И НАВИГАЦИЯ ====================
-
-class ZeekrGpsStatusSensor(ZeekrBaseSensor):
-    """Статус GPS сигнала"""
-
-    _attr_name = "GPS статус"
-    _attr_icon = "mdi:satellite-variant"
-
-    def _get_sensor_type(self) -> str:
-        return "gps_status"
-
-    @property
-    def native_value(self) -> str:
-        """Вернуть статус GPS"""
-        parser = self._get_parser()
-        if parser:
-            gps = parser.get_gps_status()
-            return gps['gps_status']
-        return None
-
-    @property
-    def extra_state_attributes(self) -> Dict[str, Any]:
-        """Дополнительная информация"""
-        parser = self._get_parser()
-        if parser:
-            gps = parser.get_gps_status()
-            lat_val = gps.get('latitude')
-            lon_val = gps.get('longitude')
-
-            return {
-                'Есть_сигнал': gps.get('has_gps_signal'),
-                'Координаты_достоверны': gps.get('coordinates_trusted'),
-                'Передача_местоположения': gps.get('location_upload_enabled'),
-                # Координаты уже масштабированы парсером (К5)
-                'Широта': round(lat_val, 6) if lat_val is not None else None,
-                'Долгота': round(lon_val, 6) if lon_val is not None else None,
-            }
-        return {}
-
 
 # ==================== ОГНИ ====================
 
@@ -1493,13 +1331,22 @@ async def async_setup_entry(
             ZeekrTripMeter2Sensor(coordinator, vin),
 
             # 🔧 Обслуживание
-            ZeekrEngineHoursToServiceSensor(coordinator, vin),
             ZeekrBrakeFluidLevelSensor(coordinator, vin),
             ZeekrWasherFluidLevelSensor(coordinator, vin),
             ZeekrEngineCoolantLevelSensor(coordinator, vin),
 
             # 💨 Воздух
-            ZeekrExteriorPM25LevelSensor(coordinator, vin),
+            ZeekrExteriorPM25Sensor(coordinator, vin),
+            ZeekrInteriorPM25LevelSensor(coordinator, vin),
+
+            # 🪟 Стеклоподъёмники (% открытия)
+            ZeekrDriverWindowPosSensor(coordinator, vin),
+            ZeekrPassengerWindowPosSensor(coordinator, vin),
+            ZeekrDriverRearWindowPosSensor(coordinator, vin),
+            ZeekrPassengerRearWindowPosSensor(coordinator, vin),
+
+            # 🌤 Панорама
+            ZeekrPanoramaTransparencySensor(coordinator, vin),
 
             # 🅿️ Парковка
             ZeekrParkDurationSensor(coordinator, vin),
@@ -1508,14 +1355,14 @@ async def async_setup_entry(
             ZeekrSteeringWheelHeatingStatusSensor(coordinator, vin),
             ZeekrDriverHeatingStatusSensor(coordinator, vin),
             ZeekrPassengerHeatingStatusSensor(coordinator, vin),
+            ZeekrDriverHeatingLevelSensor(coordinator, vin),
+            ZeekrPassengerHeatingLevelSensor(coordinator, vin),
 
             # 📍 Координаты
             ZeekrLatitudeSensor(coordinator, vin),
             ZeekrLongitudeSensor(coordinator, vin),
             ZeekrAltitudeSensor(coordinator, vin),
 
-            # 🔐 Информация
-            ZeekrPropulsionTypeSensor(coordinator, vin),
 
             # ⚡ Зарядка (DC - Быстрая)
             ZeekrDCChargePowerSensor(coordinator, vin),
@@ -1535,15 +1382,10 @@ async def async_setup_entry(
             ZeekrDischargeCurrentSensor(coordinator, vin),
             ZeekrChargerStateSensor(coordinator, vin),
 
-            # ========== ПАНОРАМНАЯ КРЫША (ИСПРАВЛЕННАЯ) ====================
 
             # 🚗 ДВИЖЕНИЕ
-            ZeekrBrakeStatusSensor(coordinator, vin),
-            ZeekrEnergyRecoverySensor(coordinator, vin),
             ZeekrGearStatusSensor(coordinator, vin),
 
-            # 📡 GPS
-            ZeekrGpsStatusSensor(coordinator, vin),
 
             # 💡 ОГНИ
             ZeekrLightsStatusSensor(coordinator, vin),
@@ -1551,3 +1393,171 @@ async def async_setup_entry(
 
     async_add_entities(entities)
     _LOGGER.info(f"Added %s sensors for %s vehicles", len(entities), len(coordinator.data))
+
+# ==================== БАТЧ «Н»: УРОВНИ ОБОГРЕВОВ, ОКНА, ПАНОРАМА, PM2.5 ====================
+
+class ZeekrDriverHeatingLevelSensor(ZeekrBaseSensor):
+    """Уровень обогрева сиденья водителя (*HeatingDetail)"""
+
+    _attr_name = "Уровень обогрева водителя"
+    _attr_icon = "mdi:seat-heater"
+
+    def _get_sensor_type(self) -> str:
+        return "driver_heating_level"
+
+    @property
+    def native_value(self) -> str:
+        parser = self._get_parser()
+        if parser:
+            climate = parser.get_climate_info()
+            return climate['driver_heating_level']
+        return None
+
+
+class ZeekrPassengerHeatingLevelSensor(ZeekrBaseSensor):
+    """Уровень обогрева сиденья пассажира (*HeatingDetail)"""
+
+    _attr_name = "Уровень обогрева пассажира"
+    _attr_icon = "mdi:seat-heater"
+
+    def _get_sensor_type(self) -> str:
+        return "passenger_heating_level"
+
+    @property
+    def native_value(self) -> str:
+        parser = self._get_parser()
+        if parser:
+            climate = parser.get_climate_info()
+            return climate['passenger_heating_level']
+        return None
+
+
+class ZeekrPanoramaTransparencySensor(ZeekrBaseSensor):
+    """Прозрачность панорамной крыши, % (101 = нет детали -> unknown)"""
+
+    _attr_name = "Панорама: прозрачность"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:white-balance-sunny"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def _get_sensor_type(self) -> str:
+        return "panorama_transparency"
+
+    @property
+    def native_value(self) -> int:
+        parser = self._get_parser()
+        if parser:
+            return parser.get_panorama_transparency()
+        return None
+
+
+class ZeekrDriverWindowPosSensor(ZeekrBaseSensor):
+    """Степень открытия окна водителя, %"""
+
+    _attr_name = "Окно ПЛ: открытие"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:window-shutter-open"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def _get_sensor_type(self) -> str:
+        return "driver_window_pos"
+
+    @property
+    def native_value(self) -> int:
+        parser = self._get_parser()
+        if parser:
+            return parser.get_windows_info()['driver_window_pos']
+        return None
+
+
+class ZeekrPassengerWindowPosSensor(ZeekrBaseSensor):
+    """Степень открытия окна переднего пассажира, %"""
+
+    _attr_name = "Окно ПП: открытие"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:window-shutter-open"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def _get_sensor_type(self) -> str:
+        return "passenger_window_pos"
+
+    @property
+    def native_value(self) -> int:
+        parser = self._get_parser()
+        if parser:
+            return parser.get_windows_info()['passenger_window_pos']
+        return None
+
+
+class ZeekrDriverRearWindowPosSensor(ZeekrBaseSensor):
+    """Степень открытия окна заднего левого, %"""
+
+    _attr_name = "Окно ЗЛ: открытие"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:window-shutter-open"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def _get_sensor_type(self) -> str:
+        return "driver_rear_window_pos"
+
+    @property
+    def native_value(self) -> int:
+        parser = self._get_parser()
+        if parser:
+            return parser.get_windows_info()['driver_rear_window_pos']
+        return None
+
+
+class ZeekrPassengerRearWindowPosSensor(ZeekrBaseSensor):
+    """Степень открытия окна заднего правого, %"""
+
+    _attr_name = "Окно ЗП: открытие"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:window-shutter-open"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def _get_sensor_type(self) -> str:
+        return "passenger_rear_window_pos"
+
+    @property
+    def native_value(self) -> int:
+        parser = self._get_parser()
+        if parser:
+            return parser.get_windows_info()['passenger_rear_window_pos']
+        return None
+
+
+class ZeekrExteriorPM25Sensor(ZeekrBaseSensor):
+    """PM2.5 снаружи, мкг/м³ (числом — как салонный)"""
+
+    _attr_name = "PM2.5 снаружи"
+    _attr_native_unit_of_measurement = "μg/m³"
+    _attr_icon = "mdi:air-filter"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def _get_sensor_type(self) -> str:
+        return "exterior_pm25"
+
+    @property
+    def native_value(self) -> int:
+        parser = self._get_parser()
+        if parser:
+            return parser.get_pollution_info()['exterior_pm25']
+        return None
+
+
+class ZeekrInteriorPM25LevelSensor(ZeekrBaseSensor):
+    """Уровень загрязнения воздуха в салоне (текстом)"""
+
+    _attr_name = "Загрязнённость воздуха салона"
+    _attr_icon = "mdi:air-filter"
+
+    def _get_sensor_type(self) -> str:
+        return "interior_pm25_level"
+
+    @property
+    def native_value(self) -> str:
+        parser = self._get_parser()
+        if parser:
+            return parser.get_pollution_info()['interior_pm25_level']
+        return None
