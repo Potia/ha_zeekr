@@ -460,8 +460,14 @@ class VehicleDataParser:
             'passenger_heating': self._parse_heating_status(climate.get('passHeatingSts')),
             # Уровень — ТОЛЬКО в *HeatingDetail; поля нет в дампе -> unknown,
             # а не выдуманный «Уровень 2» при заглушённой машине.
-            'driver_heating_level': self._parse_heating_level(climate.get('drvHeatingDetail')),
-            'passenger_heating_level': self._parse_heating_level(climate.get('passHeatingDetail')),
+            # Ross98: Detail СОХРАНЯЕТ последнее значение после выключения обогрева —
+            # поэтому уровень показываем, только когда Sts = 1 (вкл); иначе unknown.
+            'driver_heating_level': self._parse_heating_level(
+                climate.get('drvHeatingDetail'),
+                climate.get('drvHeatingSts', climate.get('drvHeatSts'))),
+            'passenger_heating_level': self._parse_heating_level(
+                climate.get('passHeatingDetail'),
+                climate.get('passHeatingSts')),
 
             # === ВЕНТИЛЯЦИЯ ===
             'air_blower_active': climate.get('airBlowerActive', 'false') == 'true',
@@ -478,9 +484,15 @@ class VehicleDataParser:
         }
         return status_map.get(str(status_code), f'Неизвестно ({status_code})')
 
-    def _parse_heating_level(self, level_code):
-        """Уровень обогрева (*HeatingDetail): 0=выкл, 1=низкий, 2=средний, 3=высокий."""
+    def _parse_heating_level(self, level_code, sts_code=None):
+        """Уровень обогрева (*HeatingDetail): 0=выкл, 1=низкий, 2=средний, 3=высокий.
+
+        Гейт по *HeatingSts: Detail переживает выключение (последний уровень
+        залипает), поэтому при Sts != 1 («вкл») уровень — unknown.
+        """
         if level_code is None or level_code == '':
+            return None
+        if sts_code is None or str(sts_code) != '1':
             return None
         level_map = {
             '0': 'Выключен',
