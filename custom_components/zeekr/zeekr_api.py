@@ -21,6 +21,10 @@ from .zeekr_storage import token_storage
 _LOGGER = logging.getLogger(__name__)
 
 
+class ZeekrAuthError(Exception):
+    """Сервер отверг учётные данные (HTTP 401/403) — нужна повторная авторизация."""
+
+
 class ZeekrAPI:
     """Класс для работы с Zeekr API (SECURE endpoint)"""
 
@@ -168,10 +172,13 @@ class ZeekrAPI:
                 timeout=REQUEST_TIMEOUT
             )
 
+            if response.status_code in (401, 403):
+                raise ZeekrAuthError(f"HTTP {response.status_code} на {path}")
+
             data = response.json()
 
             if data.get('code') == '1000':
-                vehicles = [v['vin'] for v in data.get('data', {}).get('list', [])]
+                vehicles = [v['vin'] for v in data.get('data', {}).get('list', []) if v.get('vin')]
                 _LOGGER.debug("Найдено %s автомобилей", len(vehicles))
                 return True, vehicles
             else:
@@ -216,6 +223,9 @@ class ZeekrAPI:
                 headers=self._get_headers('GET', path, timestamp, nonce, '', query_string),
                 timeout=REQUEST_TIMEOUT
             )
+
+            if response.status_code in (401, 403):
+                raise ZeekrAuthError(f"HTTP {response.status_code} на {path}")
 
             data = response.json()
 

@@ -8,11 +8,79 @@ import logging
 from typing import Dict, Any, Optional
 from datetime import datetime
 
+import math
+
 # API отдаёт координаты, домноженными на 1e7 * COORD_SCALE (кварк Geely/Zeekr).
 # Масштабирование выполняется здесь; потребители получают градусы или None.
 COORD_SCALE = 0.36
 
+# Батч «С»: после масштабирования остаётся остаточный сдвиг GCJ-02 (~100-600 м,
+# подтверждается практикой openzeekr/zeekr_ev_api). Флаг — чтобы одним переключением
+# отключить коррекцию, если свой дамп докажет, что координаты уже WGS-84.
+APPLY_GCJ02_CORRECTION = True
+
+_A = 6378245.0
+_EE = 0.00669342162296594323
+
+
+def _out_of_china(lat: float, lon: float) -> bool:
+    return not (72.004 <= lon <= 137.8347 and 0.8293 <= lat <= 55.8271)
+
+
+def _transform_lat(x: float, y: float) -> float:
+    ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
+    ret += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+    ret += (20.0 * math.sin(y * math.pi) + 40.0 * math.sin(y / 3.0 * math.pi)) * 2.0 / 3.0
+    ret += (160.0 * math.sin(y / 12.0 * math.pi) + 320 * math.sin(y * math.pi / 30.0)) * 2.0 / 3.0
+    return ret
+
+
+def _transform_lon(x: float, y: float) -> float:
+    ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
+    ret += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+    ret += (20.0 * math.sin(x * math.pi) + 40.0 * math.sin(x / 3.0 * math.pi)) * 2.0 / 3.0
+    ret += (150.0 * math.sin(x / 12.0 * math.pi) + 300.0 * math.sin(x / 30.0 * math.pi)) * 2.0 / 3.0
+    return ret
+
+
+def gcj02_to_wgs84(lat: float, lon: float) -> tuple:
+    """GCJ-02 -> WGS-84 (стандартный обратный сдвиг в один проход).
+
+    Точность ~1-5 м, вне Китая — без изменений.
+    """
+    if _out_of_china(lat, lon):
+        return lat, lon
+    d_lat = _transform_lat(lon - 105.0, lat - 35.0)
+    d_lon = _transform_lon(lon - 105.0, lat - 35.0)
+    rad_lat = lat / 180.0 * math.pi
+    magic = math.sin(rad_lat)
+    magic = 1 - _EE * magic * magic
+    sqrt_magic = math.sqrt(magic)
+    d_lat = (d_lat * 180.0) / ((_A * (1 - _EE)) / (magic * sqrt_magic) * math.pi)
+    d_lon = (d_lon * 180.0) / (_A / sqrt_magic * math.cos(rad_lat) * math.pi)
+    return lat - d_lat, lon - d_lon
+
 _LOGGER = logging.getLogger(__name__)
+
+
+def safe_num(value, default=0.0):
+    """Численное поле API: ""/null/мусор -> default вместо ValueError."""
+    try:
+        if value is None or value == '':
+            return default
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def optional_int(value):
+    """Целое из поля API; нет/мусор -> None (сущность unknown, а не 0)."""
+    if value is None or value == '':
+        return None
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return None
 
 
 class VehicleDataParser:
@@ -57,13 +125,12 @@ class VehicleDataParser:
         return status_map.get(str(status_code), f'Неизвестно ({status_code})')
 
     def _parse_charger_state(self, state_code: str) -> str:
-        """Парсит состояние зарядного устройства с учетом контекста"""
+        """Извлекаем состояние зарядного устройства с комплексным анализом"""
 
         # Получаем данные о зарядке для проверки контекста
         ev_status = self.data.get('additionalVehicleStatus', {}).get('electricVehicleStatus', {})
 
         # 1. Проверяем общий статус зарядки (chargeSts)
-        # Если chargeSts == '3', это обычно означает "Зарядка завершена"
         charge_sts = ev_status.get('chargeSts', '0')
         if str(charge_sts) == '3':
             return "Зарядка завершена"
@@ -71,24 +138,24 @@ class VehicleDataParser:
         # 2. Если код состояния '3' (обычно DC), проверяем, не закончилась ли она
         if str(state_code) == '3':
             dc_sts = ev_status.get('dcChargeSts', '0')
-            time_to_charge = int(float(ev_status.get('timeToFullyCharged', 2047)))
-
-            # Если DC не активна (не '2') И время заряда прошло (0) -> значит зарядка завершена
+            time_to_charge = int(safe_num(ev_status.get('timeToFullyCharged'), 2047))
             if str(dc_sts) != '2' and time_to_charge == 0:
                 return "Зарядка завершена"
 
+        # Ross98 (老款 001, дамп): 0=свободно, 1=ожидание, 2=AC идёт,
+        # 4=AC остановлена, 15=DC рабочая, 24=DC идёт, 25/26=остановлена
         state_map = {
-            '0': 'Отключено',
+            '0': 'Не подключено',
             '1': 'Подключено, ожидание',
-            '2': 'Зарядка AC',  # Или Предзарядка, если это фаза 2
-            '3': 'Зарядка DC',
-            '4': 'Уравнивание',
-            '5': 'Завершено',
-            '15': 'Готово',
+            '2': 'Зарядка AC',
+            '4': 'Зарядка AC остановлена',
+            '15': 'Зарядка DC',
+            '24': 'Зарядка DC идёт',
+            '25': 'Зарядка остановлена',
+            '26': 'Зарядка остановлена',
         }
 
         return state_map.get(str(state_code), f"Неизвестно ({state_code})")
-
     def __init__(self, raw_data: Dict[str, Any]):
         """Инициализация парсера"""
         self.data = raw_data
@@ -111,18 +178,6 @@ class VehicleDataParser:
             dt = datetime.fromtimestamp(timestamp / 1000)
             return dt.strftime('%Y-%m-%d %H:%M:%S')
         return 'N/A'
-
-    def get_propulsion_type(self) -> str:
-        """Получает тип пропульсии (электро, гибрид и т.д.)"""
-        propulsion_map = {
-            '0': 'Бензин',
-            '1': 'Дизель',
-            '2': 'Гибрид',
-            '3': 'Plug-in гибрид',
-            '4': 'Электро',
-        }
-        prop_type = self.data.get('configuration', {}).get('propulsionType', '0')
-        return propulsion_map.get(str(prop_type), 'Неизвестно')
 
     def get_theft_and_security_status(self) -> Dict[str, Any]:
         """Получает информацию об охране и защите от кражи"""
@@ -148,32 +203,31 @@ class VehicleDataParser:
     # ==================== БАТАРЕЯ И ЗАРЯД ====================
 
     def get_battery_info(self) -> Dict[str, Any]:
-        """Получает информацию о батерее"""
+        """Получает информацию о батарее"""
         ev_status = self.data.get('additionalVehicleStatus', {}).get('electricVehicleStatus', {})
         main_battery = self.data.get('additionalVehicleStatus', {}).get('maintenanceStatus', {}).get(
             'mainBatteryStatus', {})
 
         return {
             # 🎯 ОСНОВНАЯ БАТАРЕЯ (%)
-            'battery_percentage': int(float(ev_status.get('chargeLevel', 0))),
-            'distance_to_empty': int(float(ev_status.get('distanceToEmptyOnBatteryOnly', 0))),
+            'battery_percentage': int(safe_num(ev_status.get('chargeLevel'), 0)),
+            'distance_to_empty': int(safe_num(ev_status.get('distanceToEmptyOnBatteryOnly'), 0)),
             'charge_status': self._parse_charge_status(ev_status.get('chargeSts', '0')),
-            'avg_power_consumption': float(ev_status.get('averPowerConsumption', 0)),
-            'time_to_fully_charged': int(float(ev_status.get('timeToFullyCharged', 0))),
+            'avg_power_consumption': float(safe_num(ev_status.get('averPowerConsumption'), 0)),
+            'time_to_fully_charged': self._parse_time_to_charge(ev_status.get('timeToFullyCharged')),
 
             # 🎯 12V БАТАРЕЯ (вспомогательная)
-            'aux_battery_percentage': float(main_battery.get('chargeLevel', 0)),
-            'aux_battery_voltage': float(main_battery.get('voltage', 0)),
+            'aux_battery_percentage': float(safe_num(main_battery.get('chargeLevel'), 0)),
+            'aux_battery_voltage': float(safe_num(main_battery.get('voltage'), 0)),
 
             # Неизвестные параметры
-            'soc': float(ev_status.get('stateOfCharge', 0)),
-            'soh': float(ev_status.get('stateOfHealth', 0)),
+            'soc': float(safe_num(ev_status.get('stateOfCharge'), 0)),
+            'soh': float(safe_num(ev_status.get('stateOfHealth'), 0)),
 
             # Температура батареи
             'hv_temp_level': self._parse_hv_temp_level(ev_status.get('hvTempLevel', '0')),
-            'hv_temp_level_numeric': int(ev_status.get('hvTempLevel', 0)),
+            'hv_temp_level_numeric': int(safe_num(ev_status.get('hvTempLevel'), 0)),
         }
-
     def _parse_hv_temp_level(self, level_code: str) -> str:
         """Переводит уровень температуры батареи"""
         temp_map = {
@@ -238,6 +292,8 @@ class VehicleDataParser:
             try:
                 latitude = int(latitude_raw) / 1e7 / COORD_SCALE
                 longitude = int(longitude_raw) / 1e7 / COORD_SCALE
+                if APPLY_GCJ02_CORRECTION and latitude is not None and longitude is not None:
+                    latitude, longitude = gcj02_to_wgs84(latitude, longitude)
             except (TypeError, ValueError):
                 latitude = None
                 longitude = None
@@ -279,7 +335,7 @@ class VehicleDataParser:
             'passenger_rear_door_open': bool(int(safety.get('doorOpenStatusPassengerRear', 0))),
             'trunk_open': bool(int(safety.get('trunkOpenStatus', 0))),
             'engine_hood_open': bool(int(safety.get('engineHoodOpenStatus', 0))),
-            'central_lock': self._parse_lock_status(safety.get('centralLockingStatus', '0')),
+            'central_lock': self._parse_central_lock(safety.get('centralLockingStatus')),
             'driver_lock': self._parse_lock_status(safety.get('doorLockStatusDriver', '0')),
             'passenger_lock': self._parse_lock_status(safety.get('doorLockStatusPassenger', '0')),
             'driver_rear_lock': self._parse_lock_status(safety.get('doorLockStatusDriverRear', '0')),
@@ -290,15 +346,26 @@ class VehicleDataParser:
             'alarm_status': safety.get('vehicleAlarm', {}).get('alrmSt', '0'),
         }
 
-    def _parse_lock_status(self, status_code: str) -> str:
-        """Переводит код статуса замка"""
-        status_map = {
+    def _parse_lock_status(self, lock_code: str) -> str:
+        """Извлекаем статус блокировки"""
+        lock_map = {
             '0': 'Неизвестно',
             '1': 'Заблокировано',
             '2': 'Разблокировано',
         }
-        return status_map.get(str(status_code), 'Неизвестно')
+        return lock_map.get(str(lock_code), 'Неизвестно')
 
+    def _parse_central_lock(self, lock_code):
+        """Центральный замок. Ross98 (老款 001): 0=не заблокировано,
+        1=разблокировано, 2=заблокировано."""
+        if lock_code is None or lock_code == '':
+            return None
+        lock_map = {
+            '0': 'Не заблокировано',
+            '1': 'Разблокировано',
+            '2': 'Заблокировано',
+        }
+        return lock_map.get(str(lock_code), f'Неизвестно ({lock_code})')
     def _parse_park_brake(self, status_code: str) -> str:
         """Переводит статус электронного тормоза парковки"""
         status_map = {
@@ -319,20 +386,45 @@ class VehicleDataParser:
             'passenger_window': self._parse_window_status(climate.get('winStatusPassenger', '2')),
             'driver_rear_window': self._parse_window_status(climate.get('winStatusDriverRear', '2')),
             'passenger_rear_window': self._parse_window_status(climate.get('winStatusPassengerRear', '2')),
+            'driver_window_pos': self._parse_window_pos(climate.get('winPosDriver')),
+            'passenger_window_pos': self._parse_window_pos(climate.get('winPosPassenger')),
+            'driver_rear_window_pos': self._parse_window_pos(climate.get('winPosDriverRear')),
+            'passenger_rear_window_pos': self._parse_window_pos(climate.get('winPosPassengerRear')),
             'window_close_reminder': self._parse_window_reminder(climate.get('winCloseReminder', '0')),
             'defrost': bool(climate.get('defrost', 'false') == 'true'),
         }
-
     def _parse_window_status(self, status_code: str) -> str:
-        """Переводит код статуса окна"""
+        """Переводит код статуса окна.
+
+        Ross98 + RexzeLu + Fryyyyy (независимо): 1=open, 2=closed,
+        0=полностью закрыт (0%).
+        """
+        if status_code is None or status_code == '':
+            return None
         status_map = {
-            '0': 'Открыто',
-            '1': 'Открывается',
+            '0': 'Закрыто',
+            '1': 'Открыто',
             '2': 'Закрыто',
-            '3': 'Закрывается',
         }
         return status_map.get(str(status_code), 'Неизвестно')
 
+    def _parse_window_pos(self, raw):
+        """Степень открытия 0-100% (winPos/sunroofPos); нет/мусор/101 -> None.
+
+        RexzeLu: 101 у sunroofPos/curtainPos = «нет детали», а не 101%.
+        """
+        val = optional_int(raw)
+        if val is None or val == 101 or not (0 <= val <= 100):
+            return None
+        return val
+
+    def _parse_time_to_charge(self, raw):
+        """Минут до зарядки. Fryyyyy: 2046 = оценка не готова, 2047 = не будет;
+        <=0 или >=2046 -> None (нет оценки), а не «2047 минут»."""
+        val = optional_int(raw)
+        if val is None or val <= 0 or val >= 2046:
+            return None
+        return val
     def _parse_window_reminder(self, code: str) -> str:
         """Парсит напоминание о закрытии окна"""
         map_reminder = {
@@ -345,128 +437,58 @@ class VehicleDataParser:
 
     # ==================== ПАНОРАМНАЯ КРЫША (ПОЛНОСТЬЮ ИСПРАВЛЕНО) ====================
 
-    def get_panoramic_roof_status(self) -> Dict[str, Any]:
-        """
-        Получает статус панорамной крыши с затемняющей шторкой
+    def get_panorama_transparency(self):
+        """Прозрачность панорамной крыши, % (электрохромная панорама).
 
-        ⭐ ПАНОРАМНАЯ КРЫША ГЕРМЕТИЧНА И НЕ ОТКРЫВАЕТСЯ!
-        ⭐ ТОЛЬКО ЗАТЕМНЯЮЩАЯ ШТОРКА МОЖЕТ ОТКРЫВАТЬСЯ/ЗАКРЫВАТЬСЯ
-
-        Шторка контролирует пропускание света:
-        - 0% = полностью затемнена (не видно небо)
-        - 50% = средний свет
-        - 101% = полностью прозрачна (максимум света, видно небо)
+        Заменяет сгоревшую логику «шторок»: у 老款 001 шторок нет,
+        sunroofPos = степень прозрачности; 101 = «нет детали» -> unknown.
         """
         climate = self.data.get('additionalVehicleStatus', {}).get('climateStatus', {})
-
-        # === ПЕРЕДНЯЯ ЗАТЕМНЯЮЩАЯ ШТОРКА ===
-        sunroof_open = bool(int(climate.get('sunroofOpenStatus', 0)))  # Шторка открыта ли?
-        sunroof_pos = int(climate.get('sunroofPos', 0))  # Позиция 0-101%
-
-        # === ЗАДНЯЯ ЗАТЕМНЯЮЩАЯ ШТОРКА ===
-        rear_curtain_open = bool(int(climate.get('curtainOpenStatus', 0)))  # Шторка открыта ли?
-        rear_curtain_pos = int(climate.get('curtainPos', 0))  # Позиция 0-101%
-
-        return {
-            # === САМА КРЫША (ГЕРМЕТИЧНА!) ===
-            'roof_sealed': True,  # ✅ Крыша ВСЕГДА герметична и не протекает!
-
-            # === ПЕРЕДНЯЯ ЗАТЕМНЯЮЩАЯ ШТОРКА ===
-            'front_shade_open': sunroof_open,  # Шторка открыта?
-            'front_shade_status': self._parse_sunroof_shade(sunroof_open, sunroof_pos),  # Описание
-            'front_shade_position': sunroof_pos,  # 0-101% (0=темно, 101=прозрачно)
-
-            # === ЗАДНЯЯ ЗАТЕМНЯЮЩАЯ ШТОРКА ===
-            'rear_shade_open': rear_curtain_open,  # Шторка открыта?
-            'rear_shade_status': self._parse_sunroof_shade(rear_curtain_open, rear_curtain_pos),  # Описание
-            'rear_shade_position': rear_curtain_pos,  # 0-101% (0=темно, 101=прозрачно)
-
-            # === ОСВЕЩЕНИЕ В САЛОНЕ ===
-            'is_transparent': (sunroof_pos > 50 or rear_curtain_pos > 50),  # Много света?
-            'is_darkened': (sunroof_pos <= 50 and rear_curtain_pos <= 50),  # Темно?
-
-            'description': self._get_roof_description(sunroof_open, sunroof_pos, rear_curtain_open, rear_curtain_pos),
-        }
-
-    def _parse_sunroof_shade(self, is_open: bool, position: int) -> str:
-        """
-        Парсит статус затемняющей шторки панорамной крыши
-
-        Args:
-            is_open: Шторка открыта ли?
-            position: Позиция шторки 0-101%
-
-        Returns:
-            Текстовое описание состояния
-        """
-        if position >= 100:
-            return 'Полностью прозрачна'
-        elif position >= 75:
-            return 'Прозрачна на 75%'
-        elif position >= 50:
-            return 'Прозрачна на 50%'
-        elif position >= 25:
-            return 'Прозрачна на 25%'
-        elif position > 0:
-            return 'Затемнена (слабый свет)'
-        else:
-            return 'Полностью затемнена'
-
-    def _get_roof_description(self, front_open: bool, front_pos: int, rear_open: bool, rear_pos: int) -> str:
-        """
-        Возвращает описание состояния панорамной крыши
-
-        Args:
-            front_open: Передняя шторка открыта?
-            front_pos: Позиция передней шторки
-            rear_open: Задняя шторка открыта?
-            rear_pos: Позиция задней шторки
-
-        Returns:
-            Полное описание
-        """
-        front_status = self._parse_sunroof_shade(front_open, front_pos)
-        rear_status = self._parse_sunroof_shade(rear_open, rear_pos)
-
-        return f"Передняя: {front_status} | Задняя: {rear_status}"
-
-    # ==================== КЛИМАТ ====================
-
+        return self._parse_window_pos(climate.get('sunroofPos'))
     def get_climate_info(self) -> Dict[str, Any]:
         """Получает информацию о климате"""
         climate = self.data.get('additionalVehicleStatus', {}).get('climateStatus', {})
 
         return {
-            'interior_temp': float(climate.get('interiorTemp', 0)),
-            'exterior_temp': float(climate.get('exteriorTemp', 0)),
-            'steering_wheel_heating': self._parse_heating_status(climate.get('steerWhlHeatingSts', '0')),
-            'driver_heating': self._parse_heating_status(climate.get('drvHeatSts', '0')),
-            'passenger_heating': self._parse_heating_status(climate.get('passHeatingSts', '0')),
-
-            # === ПАНОРАМНАЯ КРЫША И ЗАТЕМНЯЮЩИЕ ШТОРКИ ===
-            'panoramic_roof_sealed': True,  # Крыша герметична
-            'front_shade_open': bool(int(climate.get('sunroofOpenStatus', 0))),
-            'front_shade_position': int(climate.get('sunroofPos', 0)),
-            'rear_shade_open': bool(int(climate.get('curtainOpenStatus', 0))),  # ← ИСПРАВЛЕНО!
-            'rear_shade_position': int(climate.get('curtainPos', 0)),  # ← ИСПРАВЛЕНО!
+            'interior_temp': float(safe_num(climate.get('interiorTemp'), 0)),
+            'exterior_temp': float(safe_num(climate.get('exteriorTemp'), 0)),
+            # Sts = вкл/выкл. Ross98 + Fryyyyy (независимо): 1=вкл, 2=выкл, 0=не задействовано.
+            # Поле водителя встречается в двух написаниях — пробуем оба.
+            'steering_wheel_heating': self._parse_heating_status(climate.get('steerWhlHeatingSts')),
+            'driver_heating': self._parse_heating_status(
+                climate.get('drvHeatingSts', climate.get('drvHeatSts'))),
+            'passenger_heating': self._parse_heating_status(climate.get('passHeatingSts')),
+            # Уровень — ТОЛЬКО в *HeatingDetail; поля нет в дампе -> unknown,
+            # а не выдуманный «Уровень 2» при заглушённой машине.
+            'driver_heating_level': self._parse_heating_level(climate.get('drvHeatingDetail')),
+            'passenger_heating_level': self._parse_heating_level(climate.get('passHeatingDetail')),
 
             # === ВЕНТИЛЯЦИЯ ===
             'air_blower_active': climate.get('airBlowerActive', 'false') == 'true',
             'defrost': climate.get('defrost', 'false') == 'true',
         }
-
     def _parse_heating_status(self, status_code: str) -> str:
-        """Парсит статус обогрева"""
+        """Статус обогрева (*HeatingSts): 1=вкл, 2=выкл, 0=не задействовано."""
+        if status_code is None or status_code == '':
+            return None
         status_map = {
-            '0': 'Выключено',
-            '1': 'Уровень 1',
-            '2': 'Уровень 2',
-            '3': 'Уровень 3',
+            '0': 'Не задействован',
+            '1': 'Включен',
+            '2': 'Выключен',
         }
-        return status_map.get(str(status_code), 'Неизвестно')
+        return status_map.get(str(status_code), f'Неизвестно ({status_code})')
 
-    # ==================== ШИНЫ ====================
-
+    def _parse_heating_level(self, level_code):
+        """Уровень обогрева (*HeatingDetail): 0=выкл, 1=низкий, 2=средний, 3=высокий."""
+        if level_code is None or level_code == '':
+            return None
+        level_map = {
+            '0': 'Выключен',
+            '1': 'Низкий',
+            '2': 'Средний',
+            '3': 'Высокий',
+        }
+        return level_map.get(str(level_code), f'Неизвестно ({level_code})')
     def get_tires_info(self) -> Dict[str, Any]:
         """Получает информацию о давлении в шинах"""
         maintenance = self.data.get('additionalVehicleStatus', {}).get('maintenanceStatus', {})
@@ -490,9 +512,8 @@ class VehicleDataParser:
 
         return {
             'odometer': float(maintenance.get('odometer', 0)),
-            'days_to_service': int(maintenance.get('daysToService', 0)),
-            'distance_to_service': int(maintenance.get('distanceToService', 0)),
-            'engine_hours_to_service': int(maintenance.get('engineHrsToService', 0)),
+            'days_to_service': int(safe_num(maintenance.get('daysToService'), 0)),
+            'distance_to_service': int(safe_num(maintenance.get('distanceToService'), 0)),
             'service_warning_status': bool(int(maintenance.get('serviceWarningStatus', 0))),
             'brake_fluid_level': self._parse_fluid_level(maintenance.get('brakeFluidLevelStatus', '0')),
             'washer_fluid_level': self._parse_washer_fluid_level(maintenance.get('washerFluidLevelStatus', '0')),
@@ -500,17 +521,16 @@ class VehicleDataParser:
         }
 
     def _parse_fluid_level(self, level_code: str) -> str:
-        """
-        Парсит уровень жидкостей (тормоз, охлаждающая)
-        """
-        level_map = {
-            '0': 'Полный',
-            '1': 'Хороший',
-            '2': 'Нормальный',
-            '3': 'Низкий',
-        }
-        return level_map.get(str(level_code), f'Уровень {level_code}')
+        """Уровень жидкости.
 
+        Ross98 (老款 001, дамп): brakeFluidLevelStatus и engineCoolantLevelStatus
+        = константа 3, датчик не откалиброван — уровень не выдаём («Нет данных»).
+        """
+        if level_code is None or level_code == '':
+            return None
+        if str(level_code) == '3':
+            return 'Нет данных'
+        return f'Неизвестно ({level_code})'
     def _parse_washer_fluid_level(self, level_code: str) -> str:
         """
         Парсит уровень жидкости омывателя
@@ -532,48 +552,46 @@ class VehicleDataParser:
 
         return {
             # ===== СКОРОСТЬ =====
-            'speed': float(basic.get('speed', 0)),
+            'speed': float(safe_num(basic.get('speed'), 0)),
             'speed_valid': self._parse_speed_validity(basic.get('speedValidity', 'false')),
-            'avg_speed': int(float(running.get('avgSpeed', 0))),
-            'speed_numeric': float(basic.get('speed', 0)),
+            'avg_speed': int(safe_num(running.get('avgSpeed'), 0)),
+            'speed_numeric': float(safe_num(basic.get('speed'), 0)),
 
             # ===== КОРОБКА ПЕРЕДАЧ =====
-            'gear_auto': self._parse_gear_status(str(int(driving.get('gearAutoStatus', 0)))),
-            'gear_auto_numeric': int(driving.get('gearAutoStatus', 0)),
-            'engine_rpm': float(driving.get('engineSpeed', 0)),
+            'gear_auto': self._parse_gear_status(driving.get('gearAutoStatus')),
+            'gear_auto_numeric': int(safe_num(driving.get('gearAutoStatus'), 0)),
+            'engine_rpm': float(safe_num(driving.get('engineSpeed'), 0)),
 
             # ===== ДВИГАТЕЛЬ =====
             'engine_status': 'engine_running' if basic.get('engineStatus') == 'engine_running' else 'engine_off',
 
             # ===== НАПРАВЛЕНИЕ =====
-            'direction': int(basic.get('direction', 0)) if basic.get('direction') else 0,
+            'direction': int(safe_num(basic.get('direction'), 0)),
 
             # ===== ОДОМЕТРЫ =====
-            'trip_meter_1': float(running.get('tripMeter1', 0)),
-            'trip_meter_2': float(running.get('tripMeter2', 0)),
+            'trip_meter_1': float(safe_num(running.get('tripMeter1'), 0)),
+            'trip_meter_2': float(safe_num(running.get('tripMeter2'), 0)),
 
             # ===== ОГНИ =====
-            'drl_active': bool(int(running.get('drl', 0))),
-            'hi_beam_active': bool(int(running.get('hiBeam', 0))),
-            'lo_beam_active': bool(int(running.get('loBeam', 0))),
+            'drl_active': bool(int(safe_num(running.get('drl'), 0))),
+            'hi_beam_active': bool(int(safe_num(running.get('hiBeam'), 0))),
+            'lo_beam_active': bool(int(safe_num(running.get('loBeam'), 0))),
         }
-
     def _parse_speed_validity(self, validity: str) -> str:
         """Парсит достоверность скорости"""
         return 'Достоверна' if validity == 'true' else 'Недостоверна'
 
     def _parse_gear_status(self, gear_code: str) -> str:
-        """Парсит статус коробки передач"""
+        """Передача (gearAutoStatus). Ross98 (老款 001): 0=P, 1=R, 2=N, 3=D."""
+        if gear_code is None or gear_code == '':
+            return None
         gear_map = {
-            '0': 'Выключена',
-            '1': 'Авто включён',
-            '2': 'Ручной режим',
-            '3': 'Удержание / Нейтраль',
+            '0': 'P',
+            '1': 'R',
+            '2': 'N',
+            '3': 'D',
         }
-        return gear_map.get(str(gear_code), 'Неизвестно')
-
-    # ==================== ТОРМОЗА ====================
-
+        return gear_map.get(str(gear_code), f'Неизвестно ({gear_code})')
     def get_brake_status(self) -> Dict[str, Any]:
         """Получает информацию о тормозах"""
         running = self.data.get('additionalVehicleStatus', {}).get('runningStatus', {})
@@ -639,31 +657,32 @@ class VehicleDataParser:
         pollution = self.data.get('additionalVehicleStatus', {}).get('pollutionStatus', {})
 
         return {
-            'interior_pm25': int(float(pollution.get('interiorPM25', 0))),
-            'interior_pm25_level': self._parse_pm25_level(pollution.get('interiorPM25Level', '0')),
-            'exterior_pm25_level': self._parse_pm25_level(pollution.get('exteriorPM25Level', '0')),
-            'relative_humidity': int(float(pollution.get('relHumSts', 0))),
+            'interior_pm25': optional_int(pollution.get('interiorPM25')),
+            'interior_pm25_level': self._parse_pm25_level(pollution.get('interiorPM25Level')),
+            'exterior_pm25': optional_int(pollution.get('exteriorPM25')),
+            'exterior_pm25_level': self._parse_pm25_level(pollution.get('exteriorPM25Level')),
+            'relative_humidity': optional_int(pollution.get('relHumSts')),
         }
-
-    def _parse_pm25_level(self, level_code: str) -> str:
-        """Переводит уровень PM2.5"""
+    def _parse_pm25_level(self, level_code) -> str:
+        """Уровень PM2.5. Ross98 (老款 001): 0=отличный, 1=хороший, 2=лёгкое,
+        3=среднее, 4=тяжёлое загрязнение."""
+        if level_code is None or level_code == '':
+            return None
         level_map = {
             '0': 'Отличный',
             '1': 'Хороший',
-            '2': 'Умеренный',
-            '3': 'Плохой',
-            '4': 'Очень плохой',
-            '5': 'Критический',
+            '2': 'Лёгкое загрязнение',
+            '3': 'Среднее загрязнение',
+            '4': 'Тяжёлое загрязнение',
         }
-        return level_map.get(str(level_code), 'Неизвестно')
-
+        return level_map.get(str(level_code), f'Неизвестно ({level_code})')
     def get_air_quality_alert(self) -> Dict[str, Any]:
         """Проверяет качество воздуха (ВНИМАНИЕ!)"""
         pollution = self.data.get('additionalVehicleStatus', {}).get('pollutionStatus', {})
 
-        interior_pm25 = int(pollution.get('interiorPM25', 0))
-        interior_level = int(pollution.get('interiorPM25Level', 0))
-        humidity = int(pollution.get('relHumSts', 0))
+        interior_pm25 = int(safe_num(pollution.get('interiorPM25'), 0))
+        interior_level = int(safe_num(pollution.get('interiorPM25Level'), 0))
+        humidity = int(safe_num(pollution.get('relHumSts'), 0))
 
         alerts = []
 
@@ -672,8 +691,9 @@ class VehicleDataParser:
         elif interior_pm25 > 100:
             alerts.append(f"Очень плохое качество воздуха: PM2.5 = {interior_pm25} мкг/м³")
 
-        if interior_level == 5:
-            alerts.append("Уровень загрязнения: очень высокий")
+        # Шкала Ross98: 4 = тяжёлое загрязнение (максимум)
+        if interior_level >= 4:
+            alerts.append("Уровень загрязнения: тяжёлый")
 
         if humidity > 100:
             alerts.append(f"Ошибка датчика влажности: {humidity}%")
@@ -685,9 +705,6 @@ class VehicleDataParser:
             'humidity': humidity,
             'has_alerts': len(alerts) > 0,
         }
-
-    # ==================== ВРЕМЯ ПАРКОВКИ ====================
-
     def get_park_info(self) -> Dict[str, Any]:
         """
         Получает информацию о парковке
@@ -769,39 +786,37 @@ class VehicleDataParser:
         """Получает информацию о зарядке (AC и DC)"""
         ev_status = self.data.get('additionalVehicleStatus', {}).get('electricVehicleStatus', {})
 
+        u_act = float(safe_num(ev_status.get('dcChargePileUAct'), 0))
+        i_act = float(safe_num(ev_status.get('dcChargePileIAct'), 0))
+        dis_u = float(safe_num(ev_status.get('disChargeUAct'), 0))
+        dis_i = float(safe_num(ev_status.get('disChargeIAct'), 0))
+
         return {
             # ===== AC ЗАРЯДКА =====
             'charge_status': self._parse_charge_status(ev_status.get('chargeSts', '0')),
-            'charge_pile_voltage': float(ev_status.get('dcChargePileUAct', 0)),
-            'current_power_input': float(ev_status.get('averPowerConsumption', 0)),
+            'charge_pile_voltage': u_act,
+            'current_power_input': float(safe_num(ev_status.get('averPowerConsumption'), 0)),
             'ac_charge_status': self._parse_charge_status(ev_status.get('chargeSts', '0')),
 
             # ===== DC ЗАРЯДКА (БЫСТРАЯ) =====
             'dc_charge_status': self._parse_dc_charge_status(ev_status.get('dcChargeSts', '0')),
-            'dc_charge_pile_current': float(ev_status.get('dcChargePileIAct', 0)),
-            'dc_charge_pile_voltage': float(ev_status.get('dcChargePileUAct', 0)),
-            'dc_power': self._calculate_dc_power(
-                float(ev_status.get('dcChargePileUAct', 0)),
-                float(ev_status.get('dcChargePileIAct', 0))
-            ),
-            'dc_dc_activated': bool(int(ev_status.get('dcDcActvd', 0))),
+            'dc_charge_pile_current': i_act,
+            'dc_charge_pile_voltage': u_act,
+            'dc_power': self._calculate_dc_power(u_act, i_act),
+            'dc_dc_activated': bool(int(safe_num(ev_status.get('dcDcActvd'), 0))),
             'dc_dc_connect_status': self._parse_dc_dc_status(ev_status.get('dcDcConnectStatus', '0')),
 
             # ===== РАЗРЯДКА (V2L, V2H) =====
-            'discharge_voltage': float(ev_status.get('disChargeUAct', 0)),
-            'discharge_current': float(ev_status.get('disChargeIAct', 0)),
-            'discharge_power': self._calculate_discharge_power(
-                float(ev_status.get('disChargeUAct', 0)),
-                float(ev_status.get('disChargeIAct', 0))
-            ),
+            'discharge_voltage': dis_u,
+            'discharge_current': dis_i,
+            'discharge_power': self._calculate_discharge_power(dis_u, dis_i),
             'discharge_connector_status': self._parse_charge_connector_status(
                 ev_status.get('disChargeConnectStatus', '0')),
 
             # ===== ОБЩАЯ ИНФОРМАЦИЯ =====
             'charger_state': self._parse_charger_state(ev_status.get('chargerState', '0')),
-            'time_to_fully_charged': int(float(ev_status.get('timeToFullyCharged', 0))),
+            'time_to_fully_charged': self._parse_time_to_charge(ev_status.get('timeToFullyCharged')),
         }
-
     def _parse_charge_connector_status(self, status_code: str) -> str:
         """Парсит статус разъема зарядки"""
         status_map = {

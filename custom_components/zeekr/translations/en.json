@@ -3,32 +3,282 @@
     "step": {
       "user": {
         "title": "Zeekr Configuration",
-        "description": "Setup Zeekr vehicle integration with Home Assistant",
+        "description": "Enter your mobile number",
         "data": {
           "mobile": "Mobile Number (e.g., 13812345678)"
         }
       },
       "sms_code": {
-        "title": "SMS Code Verification",
-        "description": "Enter the 4-digit SMS code",
+        "title": "SMS Code",
+        "description": "Enter the SMS code",
         "data": {
-          "sms_code": "SMS Code"
+          "sms_code": "SMS Code",
+          "resend": "Resend SMS code"
         }
+      },
+      "reauth_confirm": {
+        "title": "Zeekr Re-authentication",
+        "description": "Zeekr rejected the stored tokens. A new SMS code will be sent to {mobile}."
       }
     },
     "error": {
-      "cannot_connect": "Failed to connect to Zeekr API",
+      "cannot_connect": "Failed to connect",
       "invalid_auth": "Invalid SMS code",
-      "cannot_send_sms": "Failed to send SMS code",
+      "cannot_send_sms": "Failed to send SMS",
       "cannot_get_auth_code": "Failed to get auth code",
-      "cannot_get_secure_tokens": "Failed to get secure tokens",
+      "cannot_get_secure_tokens": "Failed to get tokens",
       "invalid_phone": "Invalid phone number",
-      "invalid_code": "Invalid SMS code",
-      "no_jwt_token": "No JWT token received",
-      "import_error": "Import error - check logs"
+      "invalid_code": "Invalid code",
+      "import_error": "Import error"
     },
     "abort": {
-      "auth_successful": "Authentication successful! Your Zeekr vehicle is now integrated with Home Assistant."
+      "auth_successful": "Authentication successful!",
+      "already_configured": "Account is already configured",
+      "reauth_successful": "Re-authentication successful!"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_update_time": {
+        "name": "Последнее обновление"
+      },
+      "battery": {
+        "name": "Заряд батареи"
+      },
+      "theft_protection_ahbc": {
+        "name": "Режим охраны"
+      },
+      "ahbc_status": {
+        "name": "Автодальний (AHBC)"
+      },
+      "electric_park_brake": {
+        "name": "Электронный ручной тормоз"
+      },
+      "battery_12v_percentage": {
+        "name": "12V батарея"
+      },
+      "battery_12v_voltage": {
+        "name": "12V напряжение"
+      },
+      "distance_to_empty": {
+        "name": "Запас хода"
+      },
+      "interior_temp": {
+        "name": "Температура салона"
+      },
+      "exterior_temp": {
+        "name": "Температура снаружи"
+      },
+      "odometer": {
+        "name": "Одометр"
+      },
+      "current_speed": {
+        "name": "Текущая скорость"
+      },
+      "average_speed": {
+        "name": "Средняя скорость"
+      },
+      "days_to_service": {
+        "name": "Дней до ТО"
+      },
+      "distance_to_service": {
+        "name": "Км до ТО"
+      },
+      "tire_pressure_driver": {
+        "name": "Шина ПЛ давление"
+      },
+      "tire_pressure_passenger": {
+        "name": "Шина ПП давление"
+      },
+      "tire_pressure_driver_rear": {
+        "name": "Шина ЗЛ давление"
+      },
+      "tire_pressure_passenger_rear": {
+        "name": "Шина ЗП давление"
+      },
+      "interior_pm25": {
+        "name": "PM2.5 салона"
+      },
+      "hv_temp_level": {
+        "name": "Температура батареи"
+      },
+      "time_to_full_charge": {
+        "name": "Время до полной зарядки"
+      },
+      "tire_temp_driver_front": {
+        "name": "Шина ПЛ температура"
+      },
+      "tire_temp_passenger_front": {
+        "name": "Шина ПП температура"
+      },
+      "tire_temp_driver_rear": {
+        "name": "Шина ЗЛ температура"
+      },
+      "tire_temp_passenger_rear": {
+        "name": "Шина ЗП температура"
+      },
+      "trip_meter_1": {
+        "name": "Счётчик 1"
+      },
+      "trip_meter_2": {
+        "name": "Счётчик 2"
+      },
+      "brake_fluid_level": {
+        "name": "Тормозная жидкость"
+      },
+      "washer_fluid_level": {
+        "name": "Омыватель"
+      },
+      "engine_coolant_level": {
+        "name": "Охлаждающая жидкость"
+      },
+      "park_duration": {
+        "name": "Время парковки"
+      },
+      "steering_wheel_heating": {
+        "name": "Обогрев руля"
+      },
+      "driver_heating": {
+        "name": "Обогрев водителя"
+      },
+      "passenger_heating": {
+        "name": "Обогрев пассажира"
+      },
+      "latitude": {
+        "name": "Широта"
+      },
+      "longitude": {
+        "name": "Долгота"
+      },
+      "altitude": {
+        "name": "Высота"
+      },
+      "dc_charge_power": {
+        "name": "Мощность DC зарядки"
+      },
+      "dc_charge_voltage_detailed": {
+        "name": "Напряжение DC зарядки"
+      },
+      "dc_charge_current_detailed": {
+        "name": "Ток DC зарядки"
+      },
+      "dc_charge_status_detailed": {
+        "name": "Статус DC зарядки"
+      },
+      "dcdc_status": {
+        "name": "DC/DC конвертер"
+      },
+      "ac_charge_voltage": {
+        "name": "Напряжение AC зарядки"
+      },
+      "ac_charge_current": {
+        "name": "Ток AC зарядки"
+      },
+      "ac_charge_power": {
+        "name": "Мощность AC зарядки"
+      },
+      "discharge_power": {
+        "name": "Мощность разрядки"
+      },
+      "discharge_voltage": {
+        "name": "Напряжение разрядки"
+      },
+      "discharge_current": {
+        "name": "Ток разрядки"
+      },
+      "charger_state": {
+        "name": "Состояние зарядки"
+      },
+      "gear_status": {
+        "name": "Коробка передач"
+      },
+      "lights_status": {
+        "name": "Статус огней"
+      },
+      "driver_heating_level": {
+        "name": "Уровень обогрева водителя"
+      },
+      "passenger_heating_level": {
+        "name": "Уровень обогрева пассажира"
+      },
+      "panorama_transparency": {
+        "name": "Панорама: прозрачность"
+      },
+      "driver_window_pos": {
+        "name": "Окно ПЛ: открытие"
+      },
+      "passenger_window_pos": {
+        "name": "Окно ПП: открытие"
+      },
+      "driver_rear_window_pos": {
+        "name": "Окно ЗЛ: открытие"
+      },
+      "passenger_rear_window_pos": {
+        "name": "Окно ЗП: открытие"
+      },
+      "exterior_pm25": {
+        "name": "PM2.5 снаружи"
+      },
+      "interior_pm25_level": {
+        "name": "Загрязнённость воздуха салона"
+      }
+    },
+    "binary_sensor": {
+      "engine": {
+        "name": "Двигатель"
+      },
+      "driver_door": {
+        "name": "Дверь: водительская передняя"
+      },
+      "passenger_door": {
+        "name": "Дверь: пассажирская передняя"
+      },
+      "driver_rear_door": {
+        "name": "Дверь: водительская задняя"
+      },
+      "passenger_rear_door": {
+        "name": "Дверь: пассажирская задняя"
+      },
+      "trunk": {
+        "name": "Багажник"
+      },
+      "engine_hood": {
+        "name": "Капот"
+      },
+      "driver_window": {
+        "name": "Окно ПЛ"
+      },
+      "passenger_window": {
+        "name": "Окно ПП"
+      },
+      "driver_rear_window": {
+        "name": "Окно ЗЛ"
+      },
+      "passenger_rear_window": {
+        "name": "Окно ЗП"
+      },
+      "gps_active": {
+        "name": "GPS активен"
+      },
+      "braking": {
+        "name": "Тормозные огни"
+      },
+      "energy_recovery_active": {
+        "name": "Рекуперация"
+      }
+    },
+    "button": {
+      "refresh_all": {
+        "name": "Refresh All Vehicles"
+      },
+      "refresh": {
+        "name": "Refresh"
+      }
+    },
+    "device_tracker": {
+      "location": {
+        "name": "Location"
+      }
     }
   }
 }

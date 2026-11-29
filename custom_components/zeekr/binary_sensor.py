@@ -29,11 +29,8 @@ async def async_setup_entry(
 
     coordinator: ZeekrDataCoordinator = hass.data[DOMAIN][config_entry.entry_id]
 
-    entities = []
-
-    # Для каждого автомобиля создаем binary sensors
-    for vin in coordinator.data.keys():
-        entities.extend([
+    def entities_for_vin(vin):
+        return [
             # ========== СТАНДАРТНЫЕ ДАТЧИКИ ==========
             ZeekrEngineStatusSensor(coordinator, vin),
             ZeekrDriverDoorSensor(coordinator, vin),
@@ -47,10 +44,6 @@ async def async_setup_entry(
             ZeekrDriverRearWindowSensor(coordinator, vin),
             ZeekrPassengerRearWindowSensor(coordinator, vin),
 
-            # ========== ПАНОРАМНАЯ КРЫША (ИСПРАВЛЕННАЯ) ====================
-            ZeekrFrontShadeOpenSensor(coordinator, vin),
-            ZeekrRearShadeOpenSensor(coordinator, vin),
-            ZeekrRoofTransparentSensor(coordinator, vin),
 
             # 📡 GPS
             ZeekrGpsActiveSensor(coordinator, vin),
@@ -58,9 +51,30 @@ async def async_setup_entry(
             # 🚗 ТОРМОЖЕНИЕ
             ZeekrBrakingSensor(coordinator, vin),
             ZeekrEnergyRecoveryActiveSensor(coordinator, vin),
-        ])
+        ]
+
+    known_vins = set()
+    entities = []
+    for vin in coordinator.data.keys():
+        known_vins.add(vin)
+        entities.extend(entities_for_vin(vin))
 
     async_add_entities(entities)
+
+    @callback
+    def _async_add_new_vins() -> None:
+        """Батч «В»: VIN, появившийся после старта (расшарили машину),
+        получает сущности без перезагрузки HA."""
+        if not coordinator.data:
+            return
+        new_vins = [v for v in coordinator.data if v not in known_vins]
+        if not new_vins:
+            return
+        known_vins.update(new_vins)
+        async_add_entities(e for v in new_vins for e in entities_for_vin(v))
+
+    config_entry.async_on_unload(coordinator.async_add_listener(_async_add_new_vins))
+
     _LOGGER.info(f"Added %s binary sensors", len(entities))
 
 
@@ -107,7 +121,7 @@ class ZeekrBaseBinarySensor(CoordinatorEntity, BinarySensorEntity):
 class ZeekrEngineStatusSensor(ZeekrBaseBinarySensor):
     """Engine status binary sensor"""
 
-    _attr_name = "Двигатель"
+    _attr_translation_key = "engine"
     _attr_device_class = BinarySensorDeviceClass.RUNNING
     _attr_icon = "mdi:engine"
 
@@ -127,7 +141,7 @@ class ZeekrEngineStatusSensor(ZeekrBaseBinarySensor):
 class ZeekrDriverDoorSensor(ZeekrBaseBinarySensor):
     """Driver door binary sensor"""
 
-    _attr_name = "Водительская дверь"
+    _attr_translation_key = "driver_door"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:door"
 
@@ -147,7 +161,7 @@ class ZeekrDriverDoorSensor(ZeekrBaseBinarySensor):
 class ZeekrPassengerDoorSensor(ZeekrBaseBinarySensor):
     """Passenger door binary sensor"""
 
-    _attr_name = "Пассажирская дверь (перед)"
+    _attr_translation_key = "passenger_door"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:door"
 
@@ -167,7 +181,7 @@ class ZeekrPassengerDoorSensor(ZeekrBaseBinarySensor):
 class ZeekrDriverRearDoorSensor(ZeekrBaseBinarySensor):
     """Driver rear door binary sensor"""
 
-    _attr_name = "Водительская дверь (зад)"
+    _attr_translation_key = "driver_rear_door"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:door"
 
@@ -187,7 +201,7 @@ class ZeekrDriverRearDoorSensor(ZeekrBaseBinarySensor):
 class ZeekrPassengerRearDoorSensor(ZeekrBaseBinarySensor):
     """Passenger rear door binary sensor"""
 
-    _attr_name = "Пассажирская дверь (зад)"
+    _attr_translation_key = "passenger_rear_door"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:door"
 
@@ -207,7 +221,7 @@ class ZeekrPassengerRearDoorSensor(ZeekrBaseBinarySensor):
 class ZeekrTrunkSensor(ZeekrBaseBinarySensor):
     """Trunk binary sensor"""
 
-    _attr_name = "Багажник"
+    _attr_translation_key = "trunk"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:car-door"
 
@@ -227,7 +241,7 @@ class ZeekrTrunkSensor(ZeekrBaseBinarySensor):
 class ZeekrEngineHoodSensor(ZeekrBaseBinarySensor):
     """Engine hood binary sensor"""
 
-    _attr_name = "Капот"
+    _attr_translation_key = "engine_hood"
     _attr_device_class = BinarySensorDeviceClass.DOOR
     _attr_icon = "mdi:car-door"
 
@@ -247,7 +261,7 @@ class ZeekrEngineHoodSensor(ZeekrBaseBinarySensor):
 class ZeekrDriverWindowSensor(ZeekrBaseBinarySensor):
     """Driver window binary sensor"""
 
-    _attr_name = "Окно ПЛ"
+    _attr_translation_key = "driver_window"
     _attr_device_class = BinarySensorDeviceClass.WINDOW
     _attr_icon = "mdi:window-closed"
 
@@ -260,14 +274,14 @@ class ZeekrDriverWindowSensor(ZeekrBaseBinarySensor):
         parser = self._get_parser()
         if parser:
             windows = parser.get_windows_info()
-            return windows['driver_window'] not in ('Закрыто', 'Неизвестно')
+            return windows['driver_window'] == 'Открыто'
         return False
 
 
 class ZeekrPassengerWindowSensor(ZeekrBaseBinarySensor):
     """Passenger window binary sensor"""
 
-    _attr_name = "Окно ПП"
+    _attr_translation_key = "passenger_window"
     _attr_device_class = BinarySensorDeviceClass.WINDOW
     _attr_icon = "mdi:window-closed"
 
@@ -280,14 +294,14 @@ class ZeekrPassengerWindowSensor(ZeekrBaseBinarySensor):
         parser = self._get_parser()
         if parser:
             windows = parser.get_windows_info()
-            return windows['passenger_window'] not in ('Закрыто', 'Неизвестно')
+            return windows['passenger_window'] == 'Открыто'
         return False
 
 
 class ZeekrDriverRearWindowSensor(ZeekrBaseBinarySensor):
     """Driver rear window binary sensor"""
 
-    _attr_name = "Окно ЗЛ"
+    _attr_translation_key = "driver_rear_window"
     _attr_device_class = BinarySensorDeviceClass.WINDOW
     _attr_icon = "mdi:window-closed"
 
@@ -300,14 +314,14 @@ class ZeekrDriverRearWindowSensor(ZeekrBaseBinarySensor):
         parser = self._get_parser()
         if parser:
             windows = parser.get_windows_info()
-            return windows['driver_rear_window'] not in ('Закрыто', 'Неизвестно')
+            return windows['driver_rear_window'] == 'Открыто'
         return False
 
 
 class ZeekrPassengerRearWindowSensor(ZeekrBaseBinarySensor):
     """Passenger rear window binary sensor"""
 
-    _attr_name = "Окно ЗП"
+    _attr_translation_key = "passenger_rear_window"
     _attr_device_class = BinarySensorDeviceClass.WINDOW
     _attr_icon = "mdi:window-closed"
 
@@ -320,77 +334,18 @@ class ZeekrPassengerRearWindowSensor(ZeekrBaseBinarySensor):
         parser = self._get_parser()
         if parser:
             windows = parser.get_windows_info()
-            return windows['passenger_rear_window'] not in ('Закрыто', 'Неизвестно')
+            return windows['passenger_rear_window'] == 'Открыто'
         return False
 
 
 # ==================== ПАНОРАМНАЯ КРЫША (ИСПРАВЛЕННОЕ) ====================
-
-class ZeekrFrontShadeOpenSensor(ZeekrBaseBinarySensor):
-    """Передняя затемняющая шторка открыта?"""
-
-    _attr_name = "Шторка панорамы (перед)"
-    _attr_icon = "mdi:window-shutter"
-    _attr_device_class = BinarySensorDeviceClass.WINDOW
-
-    def _get_sensor_type(self) -> str:
-        return "front_shade_open"
-
-    @property
-    def is_on(self) -> bool:
-        """Return True if front shade is open/transparent"""
-        parser = self._get_parser()
-        if parser:
-            roof = parser.get_panoramic_roof_status()
-            return roof['front_shade_open']
-        return False
-
-
-class ZeekrRearShadeOpenSensor(ZeekrBaseBinarySensor):
-    """Задняя затемняющая шторка открыта?"""
-
-    _attr_name = "Шторка панорамы (зад)"
-    _attr_icon = "mdi:window-shutter"
-    _attr_device_class = BinarySensorDeviceClass.WINDOW
-
-    def _get_sensor_type(self) -> str:
-        return "rear_shade_open"
-
-    @property
-    def is_on(self) -> bool:
-        """Return True if rear shade is open/transparent"""
-        parser = self._get_parser()
-        if parser:
-            roof = parser.get_panoramic_roof_status()
-            return roof['rear_shade_open']
-        return False
-
-
-class ZeekrRoofTransparentSensor(ZeekrBaseBinarySensor):
-    """Крыша пропускает свет? (шторка открыта более чем на 50%)"""
-
-    _attr_name = "Крыша прозрачная"
-    _attr_icon = "mdi:window"
-    _attr_device_class = BinarySensorDeviceClass.WINDOW
-
-    def _get_sensor_type(self) -> str:
-        return "roof_transparent"
-
-    @property
-    def is_on(self) -> bool:
-        """Return True if roof is transparent (lots of light)"""
-        parser = self._get_parser()
-        if parser:
-            roof = parser.get_panoramic_roof_status()
-            return roof['is_transparent']
-        return False
 
 # ========== GPS И НАВИГАЦИЯ ====================
 
 class ZeekrGpsActiveSensor(ZeekrBaseBinarySensor):
     """GPS активен?"""
 
-    _attr_name = "GPS активен"
+    _attr_translation_key = "gps_active"
     _attr_icon = "mdi:satellite-variant"
 
     def _get_sensor_type(self) -> str:
@@ -411,8 +366,8 @@ class ZeekrGpsActiveSensor(ZeekrBaseBinarySensor):
 class ZeekrBrakingSensor(ZeekrBaseBinarySensor):
     """Машина тормозит? (восстановление энергии)"""
 
-    _attr_name = "Торможение"
-    _attr_icon = "mdi:brake-fluid"
+    _attr_translation_key = "braking"
+    _attr_icon = "mdi:car-brake-high"
 
     def _get_sensor_type(self) -> str:
         return "braking"
@@ -430,7 +385,7 @@ class ZeekrBrakingSensor(ZeekrBaseBinarySensor):
 class ZeekrEnergyRecoveryActiveSensor(ZeekrBaseBinarySensor):
     """Рекуперативное торможение активно?"""
 
-    _attr_name = "Рекуперация"
+    _attr_translation_key = "energy_recovery_active"
     _attr_icon = "mdi:lightning-bolt"
 
     def _get_sensor_type(self) -> str:
