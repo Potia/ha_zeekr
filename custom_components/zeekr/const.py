@@ -3,7 +3,7 @@
 
 DOMAIN = "zeekr"
 NAME = "Zeekr"
-VERSION = "1.0.41.1"
+VERSION = "1.0.41.2"
 
 CONF_MOBILE = "mobile"
 CONF_SMS_CODE = "sms_code"
